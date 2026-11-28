@@ -2,7 +2,7 @@
 
 Tài liệu sống của project: hệ thống đang làm gì, đã code tới đâu, chạy thế nào, vì sao quyết định như vậy. Cập nhật **mỗi lần code**; mọi thay đổi có một dòng Decision Log.
 
-Bản 2026-11-09 · Version 0.9
+Bản 2026-11-26 · Version 1.10
 
 ## 1. Tổng quan
 
@@ -15,9 +15,9 @@ Bản 2026-11-09 · Version 0.9
 
 | Thành phần | Spec | Trạng thái | Test | Run gần nhất |
 |---|---|---|---|---|
-| C1 Dữ liệu & nhãn | SPEC-001 v1.1 | Xong code; có resume | 6/6 | smoke hàm |
-| C2 Luồng đặc trưng | SPEC-001 v1.1 | Xong code; checkpoint/bucket | 6/6 | smoke hàm |
-| C3 Luồng chuỗi | SPEC-001 v1.1 | Xong code; checkpoint/bucket | 6/6 | smoke hàm |
+| C1 Dữ liệu & nhãn | SPEC-001 v1.1 · SPEC-003 v1.1 | Xong code; raw/canonical read-only; Polars streaming | 4/4 SPEC-003 tối ưu | Chờ full run |
+| C2 Luồng đặc trưng | SPEC-003 v1.1 | Behaviour100 v2; checkpoint có chữ ký | 4/4 SPEC-003 tối ưu | `spec003-behaviour-smoke-final` |
+| C3 Luồng chuỗi | SPEC-003 v1.1 | Sequence24 v2; nén run Polars; ngữ cảnh 7 ngày | 4/4 SPEC-003 tối ưu | `spec003-sequence-smoke-final` |
 | C4 Hợp nhất điểm | SPEC-002 v1.0 | Xong code; chưa chạy full | 15/15 | synthetic smoke |
 | C5 Chuẩn 3 tầng | | Chưa làm | | |
 | C6 Ngưỡng thích ứng | | Chưa làm | | |
@@ -31,7 +31,7 @@ Chưa có. Điền khi C1 code xong: nguồn, đường dẫn, số dòng thực
 
 ## 4. Pipeline
 
-Đã code tiền xử lý C1–C3 theo SPEC-001: đọc CSV theo chunk, chia 64 bucket user, tạo canonical Parquet, Behaviour100 + mask, OCEAN ablation và Sequence24 có nén run. Chưa chạy full CERT và chưa huấn luyện mô hình.
+Đã code tiền xử lý C1–C3 theo SPEC-001 và bản nâng cấp SPEC-003. Bản v2 chỉ đọc canonical, ghi `data/processed_v2`, giữ Behaviour100/Sequence24, thêm deviation/novelty/rarity/motif, fallback Personal→Role→Global và loader Sequence `[D-6,D]`. Smoke một user thật qua; chưa chạy full 64 bucket và chưa mở test.
 
 ## 5. Thành phần
 
@@ -39,6 +39,9 @@ Chưa có. Điền khi C1 code xong: nguồn, đường dẫn, số dòng thực
 - `src/itd/features/count_features.py`: registry và công thức 100 đặc trưng.
 - `src/itd/features/sequence_tokens.py`: 24 trường chuỗi và nén run 5 phút.
 - `scripts/prepare_data.py`: CLI đầu-cuối; không ghi đè nếu thiếu `--force`.
+- `scripts/rebuild_context_features.py`: CLI SPEC-003, checkpoint theo user/bucket, checksum cả config/registry/implementation.
+- Bản v1.1 đọc Parquet bằng Polars streaming, nén run native, báo thời gian từng user/bucket/giai đoạn và tổng run; thiếu LDAP thì dừng thay vì tạo Role sai.
+- `src/itd/features/{count_features_v2,sequence_tokens_v2,entity_history,tier_baselines,motifs}.py`: biểu diễn v2 tách biệt E0.
 
 ## 6. Tham số đã tinh chỉnh
 
@@ -49,6 +52,8 @@ Chưa có. Điền khi C1 code xong: nguồn, đường dẫn, số dòng thực
 
 | Ngày | Run | Cấu hình | RQ | PR-AUC | Recall@1% | FPR | Ghi chú |
 |---|---|---|---|---|---|---|---|
+| 2026-11-25 | `spec003-behaviour-smoke-final` | 1 user · 2 epoch · train/val | smoke | — | — | — | loss val tốt nhất 0,7130; 30 score hữu hạn |
+| 2026-11-25 | `spec003-sequence-smoke-final` | 1 user · context 7 ngày · max_len 128 · 2 epoch | smoke | — | — | — | loss val tốt nhất 2,2089; 30 score hữu hạn |
 
 Lần mở test: 0.
 
@@ -94,6 +99,15 @@ Câu đã trả lời → ghi Decision Log rồi xoá dòng ở đây (không đ
 | 1.0 | 2026-11-10 | Chốt thiết kế train không giám sát và tạo SPEC-002 v0.1 chờ duyệt | DL-018 → DL-021 |
 | 1.1 | 2026-11-10 | Người dùng duyệt SPEC-002 v1.0 và cho phép bắt đầu code model | DL-022 |
 | 1.2 | 2026-11-10 | Hoàn thành code hai Autoencoder, trainer, score fusion và 15 test; chưa chạy full training | DL-023 |
+| 1.3 | 2026-11-10 | Sửa `--smoke` thành tập con tối đa 20 user × 30 ngày, không mở test | DL-024 |
+| 1.4 | 2026-11-25 | Chốt phạm vi nâng cấp biểu diễn hành vi toàn diện; chờ chốt tham số để lập SPEC-003 | DL-025 |
+| 1.5 | 2026-11-25 | Chốt chuẩn fallback, entity hashing và cửa sổ Sequence 7 ngày cho SPEC-003 | DL-026 → DL-028 |
+| 1.6 | 2026-11-25 | Người dùng duyệt SPEC-003 v1.0 và cho phép bắt đầu triển khai | DL-029 |
+| 1.7 | 2026-11-25 | Hoàn thành code SPEC-003, 20/20 test và smoke hai nhánh trên một user thật | DL-030 |
+| 1.8 | 2026-11-26 | Tối ưu SPEC-003 bằng Polars streaming, thêm timing chi tiết, chữ ký checkpoint từng user và chặn thiếu LDAP | DL-031 |
+| 1.9 | 2026-11-26 | Tối ưu nút thắt finalize, giữ lại 64 bucket đã xử lý và benchmark resume trên 4 bucket | DL-032 |
+| 1.10 | 2026-11-26 | Sửa lỗi thiếu RAM khi finalize 12,5 triệu Sequence row bằng đọc–gắn–ghi theo bucket | DL-033 |
+| 1.11 | 2026-11-29 | Xác nhận full preprocessing và bổ sung từ điển Word phục vụ bàn giao cho nhóm model | DL-034 |
 
 ## 11. Decision Log
 
@@ -124,3 +138,14 @@ Mỗi thay đổi về thiết kế, tham số, dữ liệu, code, hoặc phạm
 | DL-021 | D-06 · fusion | **Cố định alpha=0.5 sau chuẩn hóa robust riêng từng nhánh; chỉ phân tích độ nhạy alpha** | Cân bằng hai nhánh mà không dùng nhãn. **Phương án bị loại**: cân phương sai trên validation; learned gating | 2026-11-10 |
 | DL-022 | SPEC-002 | **Duyệt SPEC-002 v1.0 và bắt đầu triển khai hai model không giám sát** | Người dùng trả lời “sửa code đi” sau khi được trình SPEC-002 READY | 2026-11-10 |
 | DL-023 | SPEC-002 · code | **Triển khai Behaviour AE, TCN–Transformer AE, split thời gian, parser nhãn r4.2, trainer checkpoint/resume và late fusion** | 15/15 test qua trên Python 3.11 + PyTorch 2.15 CPU; CLI help chạy được. Chưa chạy chuẩn bị model data hoặc full training để không tự mở test/tốn nhiều giờ. **Phương án bị loại**: tự chạy full ngay; để label đi vào trainer | 2026-11-10 |
+| DL-024 | SPEC-002 v1.1 · smoke | **`--smoke` chỉ dùng tập con xác định tối đa 20 user × 30 ngày thuộc train/validation** | Người dùng yêu cầu chỉ chạy một phần nhỏ và duyệt bằng “ok”. 16/16 test qua; test mới xác nhận giới hạn, tính xác định và không có split test. Tránh smoke hai epoch nhưng vẫn tải/chấm điểm toàn bộ dữ liệu; không mở test. **Phương án bị loại**: chỉ giảm epoch trên toàn bộ dữ liệu | 2026-11-10 |
+| DL-025 | OQ-07 · C2–C3 | **Nâng cấp toàn diện cả hai nhánh:** Behaviour vẫn 100 đặc trưng nhưng thay trường yếu bằng deviation/novelty/trend/motif; Sequence vẫn 24 trường nhưng thêm entity novelty/rarity và dùng ngữ cảnh 7 ngày | Người dùng chọn phương án B ngày 25/11/2026 để tăng khả năng phát hiện cân bằng KB1–KB3 mà không sửa raw log hoặc dùng `answers` khi tạo đặc trưng. **Phương án bị loại**: chỉ thay trường yếu với sequence một ngày; cộng thêm thành 115/29 trường làm mất cân bằng và tăng nguy cơ overfit | 2026-11-25 |
+| DL-026 | OQ-08 · chuẩn hành vi | **Fallback cứng Personal → Role → Global:** Personal cần ≥20 ngày hoạt động trong lịch sử; Role cần ≥5 user và ≥100 user-day hợp lệ; thiếu thì dùng Global | Người dùng chọn A ngày 25/11/2026. Ngưỡng ưu tiên độ ổn định của median/IQR. **Phương án bị loại**: 10 ngày + 3 user/50 user-day dễ dao động; trộn đồng thời ba tầng trái thiết kế fallback đã chốt | 2026-11-25 |
+| DL-027 | OQ-09 · entity | **Hostname, PC và recipient dùng SHA-256 hash vào 2.048 bucket, kết hợp novelty/rarity chỉ từ quá khứ** | Người dùng chọn A ngày 25/11/2026. Không giữ định danh thô trong model, không cần nhìn `answers`, deterministic giữa các lần chạy. **Phương án bị loại**: top-1.024 vocab làm nhiều entity thành UNK; taxonomy website ngoài làm tăng gánh chứng minh nguồn và nguy cơ thiên lệch KB2 | 2026-11-25 |
+| DL-028 | OQ-10 · Sequence | **Mỗi user-day được chấm với ngữ cảnh 7 ngày lịch `[D-6,D]`, có token `DAY_START`/`DAY_END`; loader ghép động, không nhân bản Parquet** | Người dùng chọn A ngày 25/11/2026. Giữ đúng khoảng thời gian để thấy xu hướng dài ngày và vẫn kiểm soát dung lượng. **Phương án bị loại**: 7 ngày hoạt động làm méo khoảng trống thời gian; 3 ngày lịch quá ngắn cho KB2 | 2026-11-25 |
+| DL-029 | SPEC-003 | **Duyệt SPEC-003 v1.0 và cho phép triển khai Behaviour100 v2, Sequence24 v2, fallback ba tầng và loader ngữ cảnh 7 ngày** | Người dùng trả lời rõ “Duyệt SPEC-003, code đi” ngày 25/11/2026. Việc chạy full 64 bucket và mở test vẫn cần yêu cầu riêng | 2026-11-25 |
+| DL-030 | SPEC-003 · code | **Triển khai v2 song song, không ghi đè E0; hash bucket chuẩn hóa `[0,1]`; checkpoint khóa bằng checksum implementation; context chỉ đóng góp điểm ở target-day** | 20/20 test qua. Smoke một user thật tạo 346 user-day và 4.207 sequence row; model-data chọn max_len 128/context 7 ngày; Behaviour loss val 0,7130, Sequence loss val 2,2089, mỗi nhánh 30 score hữu hạn. Trong review đã sửa Global loại chính user, Q99 mass-email dùng quá khứ và PC role-rarity loại chính user. **Phương án bị loại**: dùng bucket integer thô gây boundary loss cực lớn; tái dùng checkpoint sau khi code đổi | 2026-11-25 |
+| DL-031 | SPEC-003 v1.1 · hiệu năng | **Dùng Polars lazy/streaming cho đọc canonical và nén run; giữ nguyên công thức/output, thêm timing từng user/bucket/giai đoạn/tổng run và chữ ký checkpoint từng user** | Người dùng chọn phương án B ngày 26/11/2026 vì pipeline pandas tuần tự quá chậm. 4/4 test SPEC-003 qua trong 23,57 giây; loader Polars đọc bucket 000 gồm 528.856 event. Thiếu LDAP nay dừng sớm để tránh làm sai tầng Role. **Phương án bị loại**: chỉ tăng power mode; xử lý song song pandas 3–4 worker | 2026-11-26 |
+| DL-032 | SPEC-003 v1.1 · finalize | **Chỉ tính Role/Global khi Personal không đủ; tính PC role-rarity trên bảng duy nhất `day–role–PC–user` rồi join về sequence; tách chữ ký user-stage khỏi finalize-stage** | Bản cũ vẫn quét Global cho mọi user-day và quét hàng triệu sequence event theo từng ngày, khiến finalize hơn 6 giờ chưa xong. Benchmark mới trên 4 bucket: 19.047 user-day, 698.708 sequence row; Behaviour 128,77 giây, Sequence 9,59 giây, tổng resume 205,36 giây. Checkpoint chữ ký `8d6b…` được giữ vì nội dung user-stage không đổi. **Phương án bị loại**: tiếp tục chờ bản O(N×ngày); buộc chạy lại 64 bucket chỉ vì mã finalize đổi | 2026-11-26 |
+| DL-033 | SPEC-003 v1.1 · RAM | **Không copy toàn bộ 12,5 triệu Sequence row; quét cột khóa để tạo rarity mapping rồi đọc–gắn–ghi từng bucket** | Pandas thất bại khi xin mảng liên tục 1,77 GiB tại `sequence.copy()`. Benchmark sau sửa trên 4 bucket/698.708 row hoàn thành 203,48 giây; mapping 4,61 giây và ghi 5,59 giây; 20/20 test qua. **Phương án bị loại**: yêu cầu thêm RAM/swap; giữ toàn bộ Sequence trong một DataFrame | 2026-11-26 |
+| DL-034 | SPEC-003 · bàn giao | **Đưa code tiền xử lý v2, model-data/model smoke và từ điển dữ liệu Word lên nhánh `Loi's-version`; không commit raw log, Parquet hay checkpoint** | Nhóm model cần một nguồn mô tả thống nhất cho 100 đặc trưng Behaviour, 24 trường Sequence, mask, cửa sổ lịch sử và công thức chống leakage. Full run đã tạo 330.452 user-day và 12.523.202 Sequence row trong 4.265,08 giây; dữ liệu lớn được chia sẻ ngoài Git. **Phương án bị loại**: đưa toàn bộ `processed_v2` lên Git làm phình repository và có nguy cơ phân phối lại dữ liệu CERT | 2026-11-29 |

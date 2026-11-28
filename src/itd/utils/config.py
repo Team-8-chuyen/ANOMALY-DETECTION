@@ -13,6 +13,7 @@ class PathsConfig:
     raw: Path
     interim: Path
     processed: Path
+    processed_v2: Path
     runs: Path
     reports: Path
 
@@ -45,12 +46,24 @@ class SequenceConfig:
 
 
 @dataclass(frozen=True)
+class RepresentationV2Config:
+    history_days: int
+    trend_short_days: int
+    sequence_context_days: int
+    entity_buckets: int
+    personal_min_days: int
+    role_min_users: int
+    role_min_user_days: int
+
+
+@dataclass(frozen=True)
 class AppConfig:
     root: Path
     paths: PathsConfig
     data: DataConfig
     features: FeatureConfig
     sequence: SequenceConfig
+    representation_v2: RepresentationV2Config
     raw: dict[str, Any]
 
 
@@ -69,7 +82,11 @@ def load_config(path: str | Path, overrides: dict[str, Any] | None = None) -> Ap
     root = config_path.parent.parent
     p = raw["paths"]
     resolve = lambda value: (root / value).resolve() if not Path(value).is_absolute() else Path(value)
-    paths = PathsConfig(**{key: resolve(p[key]) for key in ("raw", "interim", "processed", "runs", "reports")})
+    paths = PathsConfig(
+        raw=resolve(p["raw"]), interim=resolve(p["interim"]), processed=resolve(p["processed"]),
+        processed_v2=resolve(p.get("processed_v2", "data/processed_v2")),
+        runs=resolve(p["runs"]), reports=resolve(p["reports"]),
+    )
     d = raw["data"]
     data = DataConfig(
         cert_version=str(d["cert_version"]), chunk_rows=int(d["chunk_rows"]),
@@ -80,8 +97,17 @@ def load_config(path: str | Path, overrides: dict[str, Any] | None = None) -> Ap
     features = FeatureConfig(int(f["count"]), int(f["pc_history_days"]), int(f["own_pc_min_days"]), int(f["history_days"]), str(f["psychometric_mode"]))
     s = raw["sequence"]
     sequence = SequenceConfig(float(s["run_gap_minutes"]), tuple(map(float, s["gap_bucket_minutes"])), s.get("max_len"), str(s["truncation"]))
+    r = raw.get("representation_v2", {})
+    representation_v2 = RepresentationV2Config(
+        int(r.get("history_days", 30)), int(r.get("trend_short_days", 7)),
+        int(r.get("sequence_context_days", 7)), int(r.get("entity_buckets", 2048)),
+        int(r.get("personal_min_days", 20)), int(r.get("role_min_users", 5)),
+        int(r.get("role_min_user_days", 100)),
+    )
     if features.count != 100:
         raise ValueError("SPEC-001 requires features.count=100")
     if sequence.max_len is not None:
         raise ValueError("SPEC-001 forbids choosing max_len during preprocessing")
-    return AppConfig(root, paths, data, features, sequence, raw)
+    if representation_v2.entity_buckets != 2048 or representation_v2.sequence_context_days != 7:
+        raise ValueError("SPEC-003 requires entity_buckets=2048 and sequence_context_days=7")
+    return AppConfig(root, paths, data, features, sequence, representation_v2, raw)

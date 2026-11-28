@@ -37,6 +37,9 @@ def atomic_torch_save(payload: dict, path: Path) -> None:
 def _batch_loss(model, batch, device: torch.device) -> torch.Tensor:
     if isinstance(batch, dict):
         inputs = {key: value.to(device) for key, value in batch.items()}
+        # SPEC-003 §7.3: context participates in training reconstruction;
+        # target_mask is reserved for user-day scoring.
+        inputs.pop("target_mask", None)
         return model.loss_per_sample(**inputs).mean()
     values, masks = (value.to(device) for value in batch)
     return model.loss_per_sample(values, masks).mean()

@@ -56,3 +56,18 @@ Sau mỗi nhóm người dùng hoàn thành, hệ thống lưu checkpoint. Khi m
 | 0.2 | 2026-11-02 | Thêm 5 quyết định DL-005 → DL-009: nơi code, khung thư mục, CERT r4.2, môi trường, hoãn cách chia dữ liệu; chưa code bước nào |
 | 0.3 | 2026-11-09 | Hoàn thành code tiền xử lý SPEC-001; 4/4 kiểm thử qua; chưa chạy full CERT |
 | 0.4 | 2026-11-09 | Thêm checkpoint theo bucket, resume, khóa chống chạy trùng và ETA; 6/6 test qua |
+| 0.5 | 2026-11-26 | SPEC-003 v1.1: Polars streaming, timing chi tiết và kiểm tra LDAP bắt buộc |
+
+## 7. Tối ưu tiền xử lý SPEC-003 v1.1
+
+Pipeline mới đọc từng bucket Parquet bằng Polars streaming và nén các sự kiện liên tiếp bằng phép gom nhóm native. Kết quả khoa học không đổi: Behaviour vẫn có 100 đặc trưng, Sequence vẫn có 24 trường và mọi thống kê lịch sử chỉ dùng ngày trước ngày đang chấm.
+
+Mỗi dòng checkpoint hiện báo tổng thời gian của user cùng ba phần `base`, `sequence`, `write`. Sau mỗi bucket, hệ thống báo thời gian đọc, tổng thời gian và ETA. Cuối lần chạy, manifest lưu thời gian đọc, tạo hai nhánh, tổng hợp ba tầng, ghi output và tổng toàn bộ lần chạy.
+
+Checkpoint từng user có chữ ký của config, registry và mã triển khai. Checkpoint cũ hoặc sai phiên bản sẽ được tính lại. Pipeline cũng dừng ngay nếu thiếu LDAP, tránh âm thầm làm sai tầng Role.
+
+## 8. Kết quả full preprocessing và bàn giao
+
+Lần chạy đủ 64/64 bucket đã hoàn thành trong 4.265,08 giây. Đầu ra có 330.452 dòng Behaviour và 12.523.202 dòng Sequence; manifest xác nhận `partial=false` và dữ liệu raw/canonical không bị sửa. Bộ Parquet và checkpoint không đưa lên Git vì dung lượng lớn; bên model nhận dữ liệu qua thư mục chia sẻ riêng.
+
+Nhánh `Loi's-version` chứa toàn bộ code tái tạo, cấu hình, kiểm thử, SPEC-003 và file Word `docs/Dac_ta_du_lieu_tien_xu_ly_SPEC003.docx`. File Word giải thích 100 đặc trưng Behaviour, 24 trường Sequence, mask, công thức, cửa sổ lịch sử, chuẩn Personal–Role–Global và cách chuẩn bị đầu vào model.

@@ -40,7 +40,7 @@ def answer_user_days(answer_root: Path) -> pd.DataFrame:
     return out
 
 
-def prepare_model_index(processed: Path, answer_root: Path, ratios=(0.60, 0.15, 0.25)) -> dict:
+def prepare_model_index(processed: Path, answer_root: Path, ratios=(0.60, 0.15, 0.25), context_days: int=1) -> dict:
     feature_files = sorted((processed / "user_day_features").glob("*.parquet"))
     if not feature_files:
         raise FileNotFoundError("no Behaviour parquet files found")
@@ -67,7 +67,14 @@ def prepare_model_index(processed: Path, answer_root: Path, ratios=(0.60, 0.15, 
         frame = pd.read_parquet(path, columns=["user", "day", "event_index"])
         frame["day"] = pd.to_datetime(frame["day"]).dt.normalize()
         counts = frame.groupby(["user", "day"]).size()
-        lengths.extend(int(value) for key, value in counts.items() if key in train_keys)
+        if context_days <= 1:
+            lengths.extend(int(value) for key, value in counts.items() if key in train_keys)
+        else:
+            count_map={(str(user),pd.Timestamp(day).normalize()):int(value)+2 for (user,day),value in counts.items()}
+            for user,day in train_keys:
+                day=pd.Timestamp(day).normalize()
+                lengths.append(sum(count_map.get((str(user),day-pd.Timedelta(days=offset)),2) for offset in range(context_days)))
     max_len = choose_max_len(np.asarray(lengths))
     return {"train_end": str(boundaries.train_end.date()), "validation_end": str(boundaries.validation_end.date()),
-            "rows": len(index), "positive_user_days": int(index.label.sum()), "max_len": max_len}
+            "rows": len(index), "positive_user_days": int(index.label.sum()), "max_len": max_len,
+            "sequence_context_days": int(context_days), "processed_root": str(processed)}

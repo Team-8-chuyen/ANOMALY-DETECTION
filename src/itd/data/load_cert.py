@@ -155,3 +155,38 @@ def load_bucket(interim: Path, bucket: int) -> pd.DataFrame:
             with pd.option_context("future.no_silent_downcasting", True):
                 frame[column]=frame[column].fillna(default).infer_objects(copy=False)
     return frame
+
+
+def load_bucket_polars(interim: Path, bucket: int) -> pd.DataFrame:
+    """Stream one canonical bucket with Polars, then return the public pandas schema.
+
+    Source partitions have different optional columns, therefore each source is
+    scanned lazily and the plans are combined diagonally before one collection.
+    """
+    try:
+        import polars as pl
+    except ImportError as exc:  # pragma: no cover
+        raise RuntimeError("Polars engine requested but polars is not installed") from exc
+    root=interim/"canonical_events"
+    scans=[]
+    for source in SOURCES:
+        pattern=str(root/f"source={source}"/"year_month=*"/f"user_bucket={bucket:03d}"/"*.parquet")
+        if list(root.glob(f"source={source}/year_month=*/user_bucket={bucket:03d}/*.parquet")):
+            scans.append(pl.scan_parquet(pattern))
+    if not scans:
+        return pd.DataFrame()
+    frame=pl.concat(scans,how="diagonal_relaxed").collect(engine="streaming").to_pandas()
+    frame["source"]=frame["source"].astype(str)
+    defaults = {
+        "filename_hash":"", "file_extension":"", "filename_length":0, "multi_dot":False,
+        "url_hash":"", "url_scheme":"", "url_hostname":"", "url_path_hash":"", "url_query_keys":"",
+        "hostname_length":0, "url_length":0, "path_depth":0, "query_present":False, "https":False,
+        "to_count":0, "cc_count":0, "bcc_count":0, "recipient_count":0, "recipient_hashes":"",
+        "external_count":0, "external_hashes":"", "attachment_count":0, "email_size":0, "sender_context":"MISSING",
+    }
+    for column,default in defaults.items():
+        if column not in frame: frame[column]=default
+        else:
+            with pd.option_context("future.no_silent_downcasting",True):
+                frame[column]=frame[column].fillna(default).infer_objects(copy=False)
+    return frame

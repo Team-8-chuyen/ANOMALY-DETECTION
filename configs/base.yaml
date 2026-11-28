@@ -9,6 +9,7 @@ paths:
   raw: data/raw/cert-r4.2
   interim: data/interim
   processed: data/processed
+  processed_v2: data/processed_v2
   runs: runs
   reports: reports
 
@@ -38,6 +39,15 @@ sequence:
   truncation: compress_only
   run_gap_minutes: 5
   gap_bucket_minutes: [0, 1, 5, 15, 60, 240]
+
+representation_v2:
+  history_days: 30
+  trend_short_days: 7
+  sequence_context_days: 7
+  entity_buckets: 2048
+  personal_min_days: 20
+  role_min_users: 5
+  role_min_user_days: 100
 
 feature_ae:           # C2 — khoảng tune ở tuning-protocol.md §3
   latent: 32

@@ -2,7 +2,7 @@
 id: SPEC-002
 title: Huấn luyện không giám sát hai nhánh Behaviour và Sequence
 status: Accepted
-version: 1.0
+version: 1.1
 date: 2026-11-10
 rq: [RQ1]
 components: [C1, C2, C3, C4]
@@ -196,3 +196,9 @@ Các minor đã xử lý: khóa phạm vi answer ở r4.2; tách actor khỏi ev
 | Chạy được | READY có điều kiện | `pytest`: 15/15 qua; ba CLI `--help` chạy được; chưa chạy full CERT/training |
 
 Điều kiện còn lại: người dùng chạy `prepare_model_data.py`, sau đó smoke/full training. Tập test chưa được mở và chưa có metric kết quả.
+
+## 15. Bổ sung smoke subset — v1.1 — 2026-11-10
+
+Người dùng duyệt giới hạn `--smoke` vào một tập con xác định tối đa 20 user và 30 ngày.
+Tập con chỉ gồm train/validation, không đọc hoặc chấm điểm test; hai nhánh dùng cùng chỉ mục
+`runs/<id>/smoke_index.parquet`. Smoke giữ hai epoch và không thay đổi artifact dữ liệu gốc.

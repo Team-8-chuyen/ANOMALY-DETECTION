@@ -42,9 +42,12 @@ class TCNTransformerAutoencoder(nn.Module):
         return self.token_head(encoded), self.continuous_head(encoded)
 
     def loss_per_sample(self, tokens: torch.Tensor, continuous: torch.Tensor,
-                        padding_mask: torch.Tensor, attribute_mask: torch.Tensor | None = None):
+                        padding_mask: torch.Tensor, attribute_mask: torch.Tensor | None = None,
+                        target_mask: torch.Tensor | None = None):
         token_logits, continuous_hat = self(tokens, continuous, padding_mask)
         valid = ~padding_mask
+        if target_mask is not None:
+            valid = valid & target_mask.bool()
         token_loss = F.cross_entropy(token_logits.transpose(1, 2), tokens, reduction="none")
         token_loss = (token_loss * valid).sum(1) / valid.sum(1).clamp_min(1)
         cont_valid = valid.unsqueeze(-1).expand_as(continuous)

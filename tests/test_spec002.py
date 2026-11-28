@@ -8,6 +8,7 @@ from itd.data.datasets import RobustStats, choose_max_len, window_slices
 from itd.data.labels import read_r42_answer_events
 from itd.data.split import chronological_split, assert_no_temporal_overlap
 from itd.scoring.fusion import ScoreStats, fuse_scores
+from itd.training.loaders import smoke_index
 
 
 def test_chronological_split_has_no_overlap():
@@ -54,6 +55,24 @@ def test_answer_parser_ignores_other_releases(tmp_path: Path):
     (bad / "r5.2-1-U2.csv").write_text("logon,{ID2},01/01/2010 08:00:00,U2,PC2,Logon\n", encoding="utf-8")
     result = read_r42_answer_events(tmp_path)
     assert result.event_id.tolist() == ["{ID1}"]
+
+
+def test_smoke_index_is_small_deterministic_and_never_opens_test(tmp_path: Path):
+    rows = []
+    for user_number in range(25):
+        user = f"U{user_number:02d}"
+        for offset in range(80):
+            split = "train" if offset < 40 else "validation" if offset < 60 else "test"
+            rows.append({"user": user, "day": pd.Timestamp("2010-01-01") + pd.Timedelta(days=offset),
+                         "split": split, "label": 0})
+    path = tmp_path / "split.parquet"
+    pd.DataFrame(rows).to_parquet(path, index=False)
+    first = smoke_index(path)
+    second = smoke_index(path)
+    pd.testing.assert_frame_equal(first, second)
+    assert first["user"].nunique() <= 20
+    assert first["day"].nunique() <= 30
+    assert set(first["split"]) == {"train", "validation"}
 
 
 torch = pytest.importorskip("torch")
