@@ -6,7 +6,7 @@ from collections import Counter, deque
 import numpy as np
 import pandas as pd
 
-from itd.features.count_features import _base_row, _entropy
+from itd.features.count_features import _base_row, _entropy, _minutes, _circular_distance
 from itd.features.motifs import daily_motifs
 from itd.features.tier_baselines import add_tier_deviations
 
@@ -93,6 +93,9 @@ def build_behaviour_base_v2(events: pd.DataFrame, role_days: pd.Series | None = 
             _logon_pcs=tuple(group.loc[logon,"pc"].fillna("").astype(str)), _device_pcs=tuple(group.loc[connect,"pc"].fillna("").astype(str)),
             _recipients=tuple(recipients), _external=tuple(external),
             _recipient_counts=tuple(pd.to_numeric(group.loc[email,"recipient_count"],errors="coerce").fillna(0).astype(float)),
+            _logon_minutes=tuple(_minutes(group.loc[logon,"timestamp"])),
+            _logoff_minutes=tuple(_minutes(group.loc[group.event_token.eq("LOGOFF"),"timestamp"])),
+            _file_minutes=tuple(_minutes(group.loc[file_mask,"timestamp"])),
         )
         rows.append(row)
     out = pd.DataFrame(rows).sort_values(["user","day"]).reset_index(drop=True)
@@ -105,6 +108,19 @@ def build_behaviour_base_v2(events: pd.DataFrame, role_days: pd.Series | None = 
             day = pd.Timestamp(out.at[idx,"day"])
             while history and pd.Timestamp(out.at[history[0],"day"]) < day - pd.Timedelta(days=30): history.popleft()
             pids = list(history); p30 = out.loc[pids] if pids else out.iloc[0:0]; p7 = p30.loc[p30.day >= day-pd.Timedelta(days=7)] if len(p30) else p30
+            # SPEC-004: compute missing time features here, before adding day D.
+            for column, target, pick in (
+                ("_logon_minutes", "first_logon_time_deviation", np.min),
+                ("_logoff_minutes", "last_logoff_time_deviation", np.max),
+                ("_file_minutes", "file_time_deviation_mean", None),
+            ):
+                now = np.asarray(out.at[idx,column], dtype=float)
+                old = np.asarray([v for values in p30[column] for v in values], dtype=float)
+                value = np.nan
+                if len(now) and len(old):
+                    current = np.asarray([pick(now)]) if pick is not None else now
+                    value = float(_circular_distance(current,float(np.median(old))).mean())
+                out.at[idx,target] = value
             def counter(column: str, source: pd.DataFrame) -> Counter:
                 return Counter(item for values in source[column] for item in values if item)
             hosts30, hosts7 = counter("_hosts",p30), counter("_hosts",p7)
@@ -139,7 +155,7 @@ def build_behaviour_base_v2(events: pd.DataFrame, role_days: pd.Series | None = 
             out.at[idx,"new_recipient_ratio_30d"] = _ratio(sum(recipients30[x]==0 for x in out.at[idx,"_recipients"]),len(out.at[idx,"_recipients"]))
             for raw,target in (("connect_count","device_activity_trend_7d_30d"),("file_event_count","file_activity_trend_7d_30d"),("http_request_count","http_activity_trend_7d_30d"),("distinct_hostname_count","distinct_hostname_trend_7d_30d"),("email_sent_count","email_activity_trend_7d_30d")):
                 out.at[idx,target]=_trend(out.loc[ids],day,raw)
-            recent=pd.concat([p7,out.loc[[idx]]],ignore_index=False)
+            recent=pd.concat([p7.loc[p7.day>=day-pd.Timedelta(days=6)],out.loc[[idx]]],ignore_index=False)
             out.at[idx,"device_file_http_motif_count_7d"]=float(min(recent.device_then_file_count_30m.sum(),recent.file_then_http_count_30m.sum()))
             out.at[idx,"active_days_last_7"]=len(p7); out.at[idx,"active_days_last_30"]=len(p30)
             out.at[idx,"total_events_mean_7d"]=p7.total_event_count.mean() if len(p7) else 0; out.at[idx,"total_events_mean_30d"]=p30.total_event_count.mean() if len(p30) else 0
@@ -154,11 +170,14 @@ def build_behaviour_base_v2(events: pd.DataFrame, role_days: pd.Series | None = 
 
 def finalize_behaviour_v2(base: pd.DataFrame, roles: pd.Series, config) -> tuple[pd.DataFrame,pd.DataFrame]:
     frame=base.copy(); frame["role"]=roles.astype(str).to_numpy()
+    # Undefined measurements must not enter baseline statistics as observed zero.
+    for name, dependency in {"work_span_minutes":"matched_session_count",
+                             "total_session_minutes":"matched_session_count"}.items():
+        frame.loc[frame[dependency].le(0),name]=np.nan
     frame,audit=add_tier_deviations(frame,DEVIATION_METRICS,config.history_days,config.personal_min_days,config.role_min_users,config.role_min_user_days)
-    # Time-of-day deviations are already past-only in the SPEC-001 base builder.
-    frame["first_logon_time_deviation_30d"]=frame.get("first_logon_time_deviation",0)
-    frame["last_logoff_time_deviation_30d"]=frame.get("last_logoff_time_deviation",0)
-    frame["file_time_deviation_30d"]=frame.get("file_time_deviation_mean",0)
+    frame["first_logon_time_deviation_30d"]=frame["first_logon_time_deviation"]
+    frame["last_logoff_time_deviation_30d"]=frame["last_logoff_time_deviation"]
+    frame["file_time_deviation_30d"]=frame["file_time_deviation_mean"]
     # SPEC-003 §6.5: Q99 is selected from the same past-only tier fallback.
     frame["mass_email_count"]=0.0
     day_groups=list(frame.groupby("day",sort=True))
@@ -175,15 +194,40 @@ def finalize_behaviour_v2(base: pd.DataFrame, roles: pd.Series, config) -> tuple
             else: pool=history.loc[~history.user.astype(str).eq(str(row.user))]
             past=[float(value) for values in pool.get("_recipient_counts",[]) for value in values]
             q99=float(np.quantile(past,.99)) if past else float("inf")
-            frame.at[idx,"mass_email_count"]=float(sum(float(value)>q99 for value in row.get("_recipient_counts",())))
+            frame.at[idx,"mass_email_count"]=(float(sum(float(value)>q99 for value in row.get("_recipient_counts",()))) if past else np.nan)
         if day_number == 1 or day_number % 30 == 0 or day_number == len(day_groups):
             print(f"[finalize-behaviour] mass-email {day_number}/{len(day_groups)} days",flush=True)
     frame["foreign_pc_mass_email_motif_count"]=frame["foreign_pc_email_count"]*frame["mass_email_count"]
+    return encode_behaviour_v2(frame),audit
+
+
+def encode_behaviour_v2(frame: pd.DataFrame) -> pd.DataFrame:
+    """Encode values and semantic masks without recomputing any feature."""
     values=frame[["user","day"]+FEATURE_NAMES_V2].copy()
-    values[FEATURE_NAMES_V2]=values[FEATURE_NAMES_V2].apply(pd.to_numeric,errors="coerce").fillna(0)
+    values[FEATURE_NAMES_V2]=values[FEATURE_NAMES_V2].apply(pd.to_numeric,errors="coerce")
     masks={"user":values.user,"day":values.day}
+    dependencies = {
+        "foreign_pc_logon_ratio":"logon_count", "foreign_pc_connect_ratio":"connect_count",
+        "file_during_device_session_ratio":"file_event_count", "extension_entropy":"file_event_count",
+        "foreign_pc_file_ratio":"file_event_count", "new_hostname_ratio_30d":"http_request_count",
+        "rare_hostname_ratio_30d":"http_request_count", "hostname_frequency_deviation_30d":"http_request_count",
+        "external_recipient_ratio":"recipient_total_count", "new_recipient_ratio_30d":"recipient_total_count",
+        "source_transition_entropy":"source_transition_count",
+        "total_events_mean_7d":"active_days_last_7", "total_events_mean_30d":"active_days_last_30",
+        "total_events_std_30d":"active_days_last_30", "short_long_activity_ratio":"active_days_last_30",
+        "days_since_last_active_day":"active_days_last_30", "days_in_current_role":"days_in_current_role",
+    }
+    for name in FEATURE_NAMES_V2:
+        if name.endswith("_trend_7d_30d") or name=="multi_source_escalation_7d_30d":
+            dependencies[name]="active_days_last_7"
+    multiple_events={"inter_event_gap_p95_minutes"}
     for i,name in enumerate(FEATURE_NAMES_V2,1):
-        masks[f"m{i:03d}"]=np.isfinite(values[name].to_numpy(float))
+        valid=np.isfinite(values[name].to_numpy(float))
+        if name in dependencies: valid &= frame[dependencies[name]].gt(0).to_numpy()
+        if name in multiple_events: valid &= frame.total_event_count.ge(2).to_numpy()
+        masks[f"m{i:03d}"]=valid
+        values.loc[~valid,name]=0.0
+    values[FEATURE_NAMES_V2]=values[FEATURE_NAMES_V2].replace([np.inf,-np.inf],np.nan).fillna(0)
     values=values.rename(columns={name:f"f{i:03d}" for i,name in enumerate(FEATURE_NAMES_V2,1)})
-    return values.merge(pd.DataFrame(masks),on=["user","day"]),audit
+    return values.merge(pd.DataFrame(masks),on=["user","day"])
 

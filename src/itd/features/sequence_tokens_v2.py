@@ -116,9 +116,12 @@ def build_sequence_fields_v2(events: pd.DataFrame, gap_buckets=(0,1,5,15,60,240)
     out["sender_context"]=np.where(is_email,_safe_series(g,"sender_context","MISSING").fillna("MISSING"),"MISSING")
     common=set(range(12)); groups={"file":set(range(12,14)),"http":set(range(14,18)),"email":set(range(18,24))}
     masks=[]
-    for source,pc in zip(g.source,g.pc):
+    for row_index,(source,pc) in enumerate(zip(g.source,g.pc)):
         active=common|groups.get(str(source),set())
         if pd.isna(pc) or not str(pc): active=active-{7,8,9}
+        # Last-seen gap uses all prior days; unseen is missing, not a true zero.
+        if str(source)=="http" and not bool(_safe_series(g,"hostname_revisit_valid",False).iloc[row_index]):
+            active=active-{17}
         masks.append(json.dumps([i in active for i in range(24)],separators=(",",":")))
     out["attribute_mask"]=masks
     return out[["user","day","event_index"]+SEQUENCE_FIELDS_V2+["attribute_mask"]]

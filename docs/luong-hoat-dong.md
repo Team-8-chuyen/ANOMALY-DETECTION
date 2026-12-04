@@ -68,6 +68,33 @@ Checkpoint từng user có chữ ký của config, registry và mã triển khai
 
 ## 8. Kết quả full preprocessing và bàn giao
 
+### Cập nhật sửa lỗi ngày 2026-12-04
+
+Đường vá nhanh SPEC-005 đã sẵn sàng tại `scripts/patch_processed_features.py`.
+Nó tận dụng processed_v2 và base checkpoint, ghi riêng processed_v3_patch;
+không tính lại các feature không sửa hoặc nén lại Sequence. 38 test qua.
+Diagnostic bucket 000 gồm 4.499 user-day/156.881 Sequence row hoàn thành
+433,30 giây, trong đó 361,53 giây là phần mask/session deviation dùng toàn
+tổ chức một lần. Chưa chạy đủ bộ bản vá. Xem SPEC005-fast-patch-guide.md.
+
+Cập nhật bản đủ: processed_v3_patch đã có partial=false, 330.452 user-day,
+12.523.202 Sequence row; tổng 715,39 giây. Giá trị ngoài phạm vi vá và mọi
+giá trị Sequence được kiểm tra giữ nguyên chính xác. Kết quả này thay thế
+trạng thái “chưa chạy đủ” của lần diagnostic. Code và hướng dẫn được bàn giao
+trên nhánh Loi's-version; raw, Parquet và checkpoint không đưa lên Git.
+
+Code SPEC-004 sửa mask, độ lệch thời điểm đăng nhập/đăng xuất/file, biên motif
+bảy ngày và parser số attachment. Bản cũ processed_v2 giữ nguyên; bản sửa sẽ
+được ghi riêng vào processed_v3. Email được chuẩn hóa lại vào interim_v3,
+bốn nguồn còn lại tiếp tục đọc canonical cũ. Xem `SPEC004-rebuild-guide.md`
+để chạy đúng thứ tự và tránh sử dụng checkpoint/scaler sai phiên bản.
+
+Đã qua 34 test (1 cảnh báo PyTorch), bao gồm kiểm thử đầu-cuối trên CSV/Parquet
+fixture và resume. Đối chiếu 1.000 email raw: 713 email không attachment, và
+parser mới khớp số lượng raw ở cả 1.000 dòng. Chưa chạy full bản sửa hoặc train.
+
+### Kết quả của bản processed_v2 trước khi sửa
+
 Lần chạy đủ 64/64 bucket đã hoàn thành trong 4.265,08 giây. Đầu ra có 330.452 dòng Behaviour và 12.523.202 dòng Sequence; manifest xác nhận `partial=false` và dữ liệu raw/canonical không bị sửa. Bộ Parquet và checkpoint không đưa lên Git vì dung lượng lớn; bên model nhận dữ liệu qua thư mục chia sẻ riêng.
 
 Nhánh `Loi's-version` chứa toàn bộ code tái tạo, cấu hình, kiểm thử, SPEC-003 và file Word `docs/Dac_ta_du_lieu_tien_xu_ly_SPEC003.docx`. File Word giải thích 100 đặc trưng Behaviour, 24 trường Sequence, mask, công thức, cửa sổ lịch sử, chuẩn Personal–Role–Global và cách chuẩn bị đầu vào model.

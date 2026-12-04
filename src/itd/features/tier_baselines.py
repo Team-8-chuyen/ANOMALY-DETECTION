@@ -40,17 +40,21 @@ def add_tier_deviations(
     personal_min_days: int = 20,
     role_min_users: int = 5,
     role_min_user_days: int = 100,
+    target_indices: set[int] | None = None,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Compute positive robust deviations using day-exclusive fallback."""
     out = frame.sort_values(["day", "user"], kind="stable").copy()
     metrics = list(metric_to_output)
     for output in metric_to_output.values():
-        out[output] = 0.0
+        out[output] = np.nan
     audit_rows: list[dict] = []
     days = sorted(pd.to_datetime(out["day"]).dt.normalize().unique())
     out["day"] = pd.to_datetime(out["day"]).dt.normalize()
     for day_number, day in enumerate(days, 1):
         current_idx = out.index[out["day"].eq(day)]
+        if target_indices is not None:
+            current_idx=current_idx[current_idx.isin(target_indices)]
+        if not len(current_idx): continue
         history = out.loc[(out["day"] >= day - pd.Timedelta(days=history_days)) & (out["day"] < day)]
         personal = _stats(history, "user", metrics)
         role = _stats(history, "role", metrics)
@@ -69,10 +73,21 @@ def add_tier_deviations(
             else:
                 level = "GLOBAL"; median, q25, q75 = _global_stats_excluding(history, user, metrics)
             for metric, output in metric_to_output.items():
-                z = max(0.0, (float(row.get(metric, 0)) - float(median.get(metric, 0))) /
-                        (float(q75.get(metric, 0)) - float(q25.get(metric, 0)) + 1.0))
+                numbers = [float(row[metric]),float(median[metric]),float(q25[metric]),float(q75[metric])]
+                if not np.isfinite(numbers).all():
+                    continue
+                z = max(0.0, (numbers[0]-numbers[1]) / (numbers[3]-numbers[2]+1.0))
                 out.at[idx, output] = float(np.log1p(z))
-            audit_rows.append({"user": user, "day": day, "baseline_level": level})
+            if level=="PERSONAL":
+                pool_days=int(personal["days"].loc[user]); pool_users=1
+            elif level=="ROLE":
+                pool_days=len(pool); pool_users=int(pool.user.nunique())
+            else:
+                own_days=int(personal["days"].get(user,0)) if personal else 0
+                pool_days=len(history)-own_days
+                pool_users=(len(personal["days"])-(1 if own_days else 0)) if personal else 0
+            audit_rows.append({"user": user, "day": day, "baseline_level": level,
+                               "baseline_user_days":pool_days,"baseline_users":pool_users})
         if day_number == 1 or day_number % 30 == 0 or day_number == len(days):
             print(f"[finalize-behaviour] tier deviations {day_number}/{len(days)} days", flush=True)
     return out, pd.DataFrame(audit_rows)
@@ -81,6 +96,6 @@ def add_tier_deviations(
 def _global_stats_excluding(history: pd.DataFrame, user: str, metrics: list[str]):
     pool=history.loc[history["user"].astype(str)!=user,metrics]
     if pool.empty:
-        zero=pd.Series(0.0,index=metrics); return zero,zero.copy(),zero.copy()
+        missing=pd.Series(np.nan,index=metrics); return missing,missing.copy(),missing.copy()
     return pool.median(),pool.quantile(.25),pool.quantile(.75)
 

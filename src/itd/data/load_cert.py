@@ -40,6 +40,19 @@ def _split_people(value: object) -> list[str]:
     return [x.strip().lower() for x in re.split(r"[;,]", str(value)) if x.strip()]
 
 
+def attachment_count(value: object) -> int:
+    """SPEC-004: CERT numeric counts, or explicit attachment filename lists."""
+    if pd.isna(value) or not str(value).strip():
+        return 0
+    text=str(value).strip()
+    if re.fullmatch(r"[+-]?\d+(?:\.\d+)?",text):
+        number=float(text)
+        if number<0 or not number.is_integer():
+            raise ValueError(f"Invalid attachment count: {text}")
+        return int(number)
+    return len([part for part in re.split(r"[;,]",text) if part.strip()])
+
+
 def normalize_chunk(frame: pd.DataFrame, source: str, config: AppConfig, internal_domain: str | None = None) -> pd.DataFrame:
     """Normalize one raw chunk without retaining content or raw identifiers downstream."""
     out = pd.DataFrame()
@@ -89,8 +102,7 @@ def normalize_chunk(frame: pd.DataFrame, source: str, config: AppConfig, interna
         out["recipient_hashes"] = recipients.map(lambda xs: ";".join(hashlib.sha256(x.encode()).hexdigest()[:16] for x in xs))
         out["external_count"] = domains.map(lambda xs: sum(d != internal_domain for d in xs) if internal_domain else 0).astype("int16")
         out["external_hashes"] = recipients.map(lambda xs: ";".join(hashlib.sha256(x.encode()).hexdigest()[:16] for x in xs if internal_domain and x.rsplit("@", 1)[-1] != internal_domain))
-        attach = frame["attachments"].fillna("").astype(str).map(lambda x: [p for p in re.split(r"[;,]", x) if p.strip()])
-        out["attachment_count"] = attach.str.len().astype("int16")
+        out["attachment_count"] = frame["attachments"].map(attachment_count).astype("int32")
         out["email_size"] = pd.to_numeric(frame["size"], errors="coerce").fillna(0).astype("int64")
         sender = frame["from"].fillna("").astype(str).str.lower()
         out["sender_context"] = np.where(sender.eq(""), "MISSING", np.where(sender.str.endswith("@" + internal_domain) if internal_domain else False, "INTERNAL", "EXTERNAL"))
@@ -157,7 +169,7 @@ def load_bucket(interim: Path, bucket: int) -> pd.DataFrame:
     return frame
 
 
-def load_bucket_polars(interim: Path, bucket: int) -> pd.DataFrame:
+def load_bucket_polars(interim: Path, bucket: int, email_interim: Path | None = None) -> pd.DataFrame:
     """Stream one canonical bucket with Polars, then return the public pandas schema.
 
     Source partitions have different optional columns, therefore each source is
@@ -170,8 +182,9 @@ def load_bucket_polars(interim: Path, bucket: int) -> pd.DataFrame:
     root=interim/"canonical_events"
     scans=[]
     for source in SOURCES:
-        pattern=str(root/f"source={source}"/"year_month=*"/f"user_bucket={bucket:03d}"/"*.parquet")
-        if list(root.glob(f"source={source}/year_month=*/user_bucket={bucket:03d}/*.parquet")):
+        source_root=email_interim/"canonical_events" if source=="email" and email_interim is not None else root
+        pattern=str(source_root/f"source={source}"/"year_month=*"/f"user_bucket={bucket:03d}"/"*.parquet")
+        if list(source_root.glob(f"source={source}/year_month=*/user_bucket={bucket:03d}/*.parquet")):
             scans.append(pl.scan_parquet(pattern))
     if not scans:
         return pd.DataFrame()

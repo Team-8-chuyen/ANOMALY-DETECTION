@@ -108,13 +108,22 @@ Câu đã trả lời → ghi Decision Log rồi xoá dòng ở đây (không đ
 | 1.9 | 2026-11-26 | Tối ưu nút thắt finalize, giữ lại 64 bucket đã xử lý và benchmark resume trên 4 bucket | DL-032 |
 | 1.10 | 2026-11-26 | Sửa lỗi thiếu RAM khi finalize 12,5 triệu Sequence row bằng đọc–gắn–ghi theo bucket | DL-033 |
 | 1.11 | 2026-11-29 | Xác nhận full preprocessing và bổ sung từ điển Word phục vụ bàn giao cho nhóm model | DL-034 |
+| 1.12 | 2026-12-04 | Sửa tính đúng đắn tiền xử lý; 34 test qua; parser khớp 1.000 email raw; chưa dựng full processed_v3 | DL-035 |
+| 1.13 | 2026-12-04 | Thêm đường vá theo cột SPEC-005, giữ nguyên giá trị ngoài phạm vi sửa; không nén lại Sequence | DL-036 |
+| 1.14 | 2026-12-04 | Xác nhận bản vá đủ 330.452/12.523.202 dòng trong 715,39 giây; bàn giao code sửa lên Loi's-version | DL-037 |
 
 ## 11. Decision Log
+
+Bản sửa 2026-12-04: xem SPEC-004 và `docs/SPEC004-rebuild-guide.md`.
+Người dùng duyệt sửa các lỗi đã xác nhận; giữ processed_v2, tạo processed_v3.
 
 Mỗi thay đổi về thiết kế, tham số, dữ liệu, code, hoặc phạm vi là một dòng. Lý do ghi kèm **phương án bị loại**. Đánh số tăng dần, không dùng lại số.
 
 | # | Liên quan | Quyết định | Lý do | Ngày |
 |---|---|---|---|---|
+| DL-035 | SPEC-004 | **Sửa mask, f011/f012/f038, f090, parser attachment và mask revisit; thêm provenance checkpoint; ghi bản sửa vào processed_v3** | Người dùng duyệt “ok làm đi”. Giữ ngưỡng Personal/Role/Global, HTTP và hash; không áp mask 17 deviation theo thiếu Personal. Phương án loại: ghi đè processed_v2 hoặc đổi đồng thời phương pháp làm mất khả năng đối chiếu run của nhóm model | 2026-12-04 |
+| DL-036 | SPEC-005 | **Vá cột trên processed_v2 và checkpoint base cũ, ghi riêng processed_v3_patch; giữ chính xác giá trị ngoài whitelist và mọi giá trị Sequence** | Người dùng muốn không tính lại đặc trưng không sửa. Chỉ đọc canonical logon/file và email sửa; dùng toàn lịch sử tổ chức cho baseline. Loại phương án dựng lại toàn bộ 100/24 hoặc trộn đầu ra với processed_v3 đang chạy. Mask mới bắt buộc được model tôn trọng | 2026-12-04 |
+| DL-037 | Git · bàn giao | **Bàn giao code SPEC-004/005, test và hướng dẫn lên Loi's-version; dữ liệu và checkpoint chia sẻ ngoài Git** | Người dùng yêu cầu push code đã sửa. Manifest bản đủ: partial=false, 330.452 Behaviour/12.523.202 Sequence, 715,39 giây; untouched_values_exact và sequence_values_exact đều true. Loại phương án commit dữ liệu CERT/Parquet dung lượng lớn | 2026-12-04 |
 | DL-001 | Phạm vi project | **Project chỉ gồm pipeline ML nghiên cứu bằng Python/PyTorch**: chuẩn bị dữ liệu, hai mô hình, chuẩn 3 tầng, ngưỡng thích ứng, đánh giá và ablation cho RQ1–RQ3 | Người dùng chốt 01/11/2026. **Phương án bị loại**: thêm demo FastAPI; làm full như bản cũ (ASP.NET + React) — không cần cho việc trả lời câu hỏi nghiên cứu | 2026-11-01 |
 | DL-002 | Chọn tham số | **Chọn tham số bằng Optuna trên tập validation không dùng nhãn; nhãn chỉ dùng ở lần đánh giá cuối** | Người dùng chốt 01/11/2026. Dùng nhãn để chọn tham số làm kết quả đẹp giả, khó bảo vệ trong paper. **Phương án bị loại**: Optuna trên validation có nhãn; grid search nhỏ | 2026-11-01 |
 | DL-003 | Tài liệu | **Google Doc "Luồng hoạt động" được cập nhật sau mỗi lần code xong, viết bằng ngôn ngữ BA** | Người dùng chốt 02/11/2026. Người đọc Doc không đọc code; chi tiết kỹ thuật nằm ở spec | 2026-11-02 |

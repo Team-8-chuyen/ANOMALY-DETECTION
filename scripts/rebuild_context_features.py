@@ -24,6 +24,7 @@ from itd.features.tier_baselines import attach_roles_asof
 from itd.utils.checkpoint import ProcessLock
 from itd.utils.config import load_config
 from itd.utils.io import atomic_json, write_parquet
+from rebuild_email_canonical import file_hash
 
 
 def _parse_buckets(value: str | None, total: int) -> list[int]:
@@ -41,7 +42,8 @@ def _parse_buckets(value: str | None, total: int) -> list[int]:
 def _checksum(cfg) -> str:
     source_files=[ROOT/"src/itd/features/count_features_v2.py",ROOT/"src/itd/features/sequence_tokens_v2.py",
                   ROOT/"src/itd/features/entity_history.py",ROOT/"src/itd/features/tier_baselines.py",ROOT/"src/itd/features/motifs.py"]
-    payload={"spec":"SPEC-003-v1.0","representation_v2":cfg.raw["representation_v2"],
+    payload={"spec":"SPEC-004-v1.0","representation_v2":cfg.raw["representation_v2"],
+             "user_code_signature":_user_checkpoint_checksum(cfg),"cli_sha256":file_hash(Path(__file__)),
              "feature_registry":FEATURE_NAMES_V2,"sequence_registry":SEQUENCE_FIELDS_V2,
              "implementation":{path.name:hashlib.sha256(path.read_bytes()).hexdigest() for path in source_files}}
     return hashlib.sha256(json.dumps(payload,sort_keys=True,separators=(",",":")).encode()).hexdigest()
@@ -49,14 +51,22 @@ def _checksum(cfg) -> str:
 
 def _user_checkpoint_checksum(cfg) -> str:
     """Version only code that materializes per-user base/sequence checkpoints."""
-    payload={"schema":"SPEC-003-user-checkpoint-v1.1-polars","representation_v2":cfg.raw["representation_v2"],
+    files=["features/count_features_v2.py","features/count_features.py","features/sequence_tokens_v2.py",
+           "features/entity_history.py","features/contexts.py","features/motifs.py","data/load_cert.py","data/ldap.py"]
+    payload={"schema":"SPEC-004-user-checkpoint-v1","representation_v2":cfg.raw["representation_v2"],
+             "features":cfg.raw["features"],"sequence":cfg.raw["sequence"],"data":cfg.raw["data"],
+             "code":{name:file_hash(ROOT/"src/itd"/name) for name in files},
+             "ldap":{str(p):file_hash(p) for p in sorted((cfg.paths.raw/"LDAP").glob("*.csv"))},
              "feature_registry":FEATURE_NAMES_V2,"sequence_registry":SEQUENCE_FIELDS_V2}
     return hashlib.sha256(json.dumps(payload,sort_keys=True,separators=(",",":")).encode()).hexdigest()
 
 
-# Checkpoints created by the approved Polars user-stage immediately before the
-# finalize-only optimization. Their per-user contents are unchanged.
-LEGACY_USER_CHECKPOINT_SIGNATURES={"8d6b2c2781b7f7cdb64557965a6e902d86d4dd8a65363a84d055b108416b9f61"}
+def _bucket_input_checksum(cfg,bucket,email_interim):
+    files=[]
+    for source in ("logon","device","file","http","email"):
+        root=email_interim if source=="email" else cfg.paths.interim
+        files.extend(sorted((root/"canonical_events").glob(f"source={source}/year_month=*/user_bucket={bucket:03d}/*.parquet")))
+    return hashlib.sha256(json.dumps({str(p):file_hash(p) for p in files},sort_keys=True).encode()).hexdigest()
 
 
 def _roles(keys: pd.DataFrame, ldap: pd.DataFrame) -> pd.DataFrame:
@@ -71,21 +81,38 @@ def main(argv=None) -> int:
     parser.add_argument("--buckets",help="diagnostic subset, e.g. 0 or 0-3")
     parser.add_argument("--smoke",action="store_true"); parser.add_argument("--max-users",type=int,default=2)
     parser.add_argument("--force-bucket",type=int,action="append",default=[])
+    parser.add_argument("--output-root",type=Path,default=Path("data/processed_v3"))
+    parser.add_argument("--email-interim",type=Path,default=Path("data/interim_v3"))
     args=parser.parse_args(argv); cfg=load_config(ROOT/args.config if not Path(args.config).is_absolute() else args.config)
     selected=_parse_buckets("0" if args.smoke and args.buckets is None else args.buckets,cfg.data.user_buckets)
-    output=(cfg.paths.processed_v2/"smoke" if args.smoke else cfg.paths.processed_v2)
+    output=(ROOT/args.output_root).resolve()
+    protected=cfg.paths.processed_v2.resolve()
+    if output==protected or protected in output.parents:
+        raise ValueError("SPEC-004 preserves processed_v2; use a new --output-root")
+    if args.smoke: output=output/"smoke"
+    args.email_interim=(ROOT/args.email_interim).resolve()
+    email_manifest=args.email_interim/"email_manifest.json"
+    if not email_manifest.exists() or not json.loads(email_manifest.read_text(encoding="utf-8")).get("complete"):
+        raise RuntimeError("Run scripts/rebuild_email_canonical.py first; complete corrected email overlay required")
     lock=cfg.root/"data/artifacts/manifests/spec003.lock"
     with ProcessLock(lock): return _run(cfg,output,selected,args)
 
 
 def _run(cfg,output:Path,buckets:list[int],args) -> int:
     run_started=time.monotonic(); signature=_checksum(cfg); user_signature=_user_checkpoint_checksum(cfg); checkpoint_root=output/".user_checkpoints"; manifest_path=output/"manifests/spec003_manifest.json"
+    if manifest_path.exists() and not args.resume:
+        raise FileExistsError("Output already exists; use --resume or a new --output-root")
     timings={"load_seconds":0.0,"base_seconds":0.0,"sequence_seconds":0.0,"checkpoint_write_seconds":0.0,
              "finalize_behaviour_seconds":0.0,"finalize_sequence_seconds":0.0,"output_write_seconds":0.0}
     if manifest_path.exists() and args.resume:
         old=json.loads(manifest_path.read_text(encoding="utf-8"))
         if not old.get("partial",False) and old.get("config_checksum") not in (None,signature) and not args.force_bucket:
             raise RuntimeError("stale SPEC-003 checkpoint: config/registry/implementation checksum changed; rerun with explicit --force-bucket")
+    # A failed/interrupted rerun must never leave a complete manifest for stale outputs.
+    if manifest_path.exists():
+        previous=json.loads(manifest_path.read_text(encoding="utf-8"))
+        previous["partial"]=True
+        atomic_json(manifest_path,previous)
     for bucket in args.force_bucket:
         target=checkpoint_root/f"bucket-{bucket:03d}"
         if target.exists(): shutil.rmtree(target)
@@ -98,7 +125,9 @@ def _run(cfg,output:Path,buckets:list[int],args) -> int:
     completed_buckets=0
     for bucket in buckets:
         bucket_started=time.monotonic(); load_started=time.monotonic()
-        events=load_bucket_polars(cfg.paths.interim,bucket)
+        input_checksum=_bucket_input_checksum(cfg,bucket,args.email_interim)
+        bucket_signature=hashlib.sha256((user_signature+input_checksum).encode()).hexdigest()
+        events=load_bucket_polars(cfg.paths.interim,bucket,args.email_interim)
         load_elapsed=time.monotonic()-load_started; timings["load_seconds"]+=load_elapsed
         if events.empty: continue
         events=add_past_only_pc_context(events,cfg.features.pc_history_days,cfg.features.own_pc_min_days)
@@ -111,13 +140,13 @@ def _run(cfg,output:Path,buckets:list[int],args) -> int:
             if args.resume and base_path.is_file() and seq_path.is_file() and signature_path.is_file():
                 try:
                     stored_signature=json.loads(signature_path.read_text(encoding="utf-8")).get("config_checksum")
-                    checkpoint_valid=stored_signature==user_signature or stored_signature in LEGACY_USER_CHECKPOINT_SIGNATURES
+                    checkpoint_valid=stored_signature==bucket_signature
                 except (OSError,json.JSONDecodeError): checkpoint_valid=False
             if not checkpoint_valid:
                 part=events.loc[events.user.astype(str).eq(user)].copy(); keys=part[["user","day"]].drop_duplicates().sort_values(["user","day"]).reset_index(drop=True)
                 phase=time.monotonic(); base=build_behaviour_base_v2(part,role_days_asof(keys,ldap)); base_elapsed=time.monotonic()-phase; timings["base_seconds"]+=base_elapsed
                 phase=time.monotonic(); seq=build_sequence_fields_v2(part,cfg.sequence.gap_bucket_minutes,cfg.sequence.run_gap_minutes,cfg.representation_v2.entity_buckets); sequence_elapsed=time.monotonic()-phase; timings["sequence_seconds"]+=sequence_elapsed
-                phase=time.monotonic(); write_parquet(base,base_path); write_parquet(seq,seq_path); atomic_json(signature_path,{"config_checksum":user_signature,"user":user}); write_elapsed=time.monotonic()-phase; timings["checkpoint_write_seconds"]+=write_elapsed; state="created"
+                phase=time.monotonic(); write_parquet(base,base_path); write_parquet(seq,seq_path); atomic_json(signature_path,{"config_checksum":bucket_signature,"user":user}); write_elapsed=time.monotonic()-phase; timings["checkpoint_write_seconds"]+=write_elapsed; state="created"
             else: state="skipped"
             user_elapsed=time.monotonic()-user_started
             detail=(f"; base={base_elapsed:.1f}s sequence={sequence_elapsed:.1f}s write={write_elapsed:.1f}s" if state=="created" else "")
@@ -158,7 +187,10 @@ def _run(cfg,output:Path,buckets:list[int],args) -> int:
     write_parquet(audit,output/"manifests/baseline_levels.parquet")
     timings["output_write_seconds"]=time.monotonic()-phase
     total_elapsed=time.monotonic()-run_started; timings={key:round(value,2) for key,value in timings.items()}; timings["total_seconds"]=round(total_elapsed,2)
-    manifest={"spec":"SPEC-003-v1.0","config_checksum":signature,"partial":buckets!=list(range(cfg.data.user_buckets)),"buckets":buckets,
+    output_hashes={str(p.relative_to(output)):file_hash(p) for folder in ("user_day_features","user_day_sequences","manifests") for p in sorted((output/folder).glob("*.parquet"))}
+    manifest={"spec":"SPEC-004-v1.0","config_checksum":signature,"partial":bool(args.smoke) or buckets!=list(range(cfg.data.user_buckets)),"buckets":buckets,
+              "email_manifest":json.loads((args.email_interim/"email_manifest.json").read_text(encoding="utf-8")),
+              "output_sha256":output_hashes,
               "feature_count":len(FEATURE_NAMES_V2),"sequence_fields":len(SEQUENCE_FIELDS_V2),"rows":len(features),"sequence_rows":sequence_rows,
               "elapsed_seconds":round(time.monotonic()-started,2),"timings":timings,"raw_or_canonical_modified":False}
     print("[run-timing] "+" ".join(f"{key}={value:.1f}s" for key,value in timings.items()),flush=True)

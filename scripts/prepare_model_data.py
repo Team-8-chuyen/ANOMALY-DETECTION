@@ -21,6 +21,12 @@ def main() -> int:
         is_v2=processed.resolve().is_relative_to(config.paths.processed_v2.resolve())
     except AttributeError:
         is_v2=str(processed.resolve()).startswith(str(config.paths.processed_v2.resolve()))
+    representation_manifest=processed/"manifests/spec003_manifest.json"
+    if representation_manifest.exists():
+        representation=json.loads(representation_manifest.read_text(encoding="utf-8"))
+        if representation.get("partial",True):
+            raise RuntimeError("Full model-data preparation requires a complete representation manifest")
+        is_v2=is_v2 or representation.get("spec","").startswith(("SPEC-003","SPEC-004"))
     context_days=(config.representation_v2.sequence_context_days if is_v2 else 1)
     result = prepare_model_index(processed, config.paths.raw / "answers", ratios, context_days)
     destination = processed / "model_windows" / "manifest.json"
