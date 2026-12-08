@@ -220,6 +220,7 @@ def encode_behaviour_v2(frame: pd.DataFrame) -> pd.DataFrame:
     for name in FEATURE_NAMES_V2:
         if name.endswith("_trend_7d_30d") or name=="multi_source_escalation_7d_30d":
             dependencies[name]="active_days_last_7"
+    dependencies["hostname_revisit_streak_30d"]="http_request_count"
     multiple_events={"inter_event_gap_p95_minutes"}
     for i,name in enumerate(FEATURE_NAMES_V2,1):
         valid=np.isfinite(values[name].to_numpy(float))

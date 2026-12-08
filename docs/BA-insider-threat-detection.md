@@ -114,6 +114,25 @@ Câu đã trả lời → ghi Decision Log rồi xoá dòng ở đây (không đ
 
 ## 11. Decision Log
 
+### Bổ sung SPEC-009 — Behaviour105 và Sequence29
+
+Người dùng đã duyệt thêm 5 đặc trưng cho mỗi nhánh. Script
+`scripts/extend_processed_v4.py` đọc v4_fast và canonical theo bucket, chỉ tính
+phần bổ sung. Công thức và mask được ghi trong SPEC-009; hướng dẫn chạy nằm
+ở `docs/SPEC009-v4-extended-guide.md`.
+
+Kiểm chứng: 5 test qua trong 2,04 giây. Smoke bucket 000 tạo 4.499 user-day,
+156.881 Sequence row trong 94,77 giây; old_values_exact=true. Full chưa chạy;
+chưa train hay mở nhãn đánh giá. Ước tính toàn bộ 1,5–3 giờ từ bucket smoke,
+cần cập nhật từ ETA thật. Model cần loader/input 105/29 trước khi sử dụng.
+
+| # | Liên quan | Quyết định | Lý do |
+|---|---|---|---|
+| DL-038 | SPEC-009 | **Thêm 5 Behaviour và 5 Sequence theo lịch sử cá nhân [D-30,D), alpha=1; giữ nguyên nền v4_fast** | Người dùng yêu cầu thêm các trường đã đề xuất và cân bằng hai nhánh. Chọn additive thay vì dựng lại raw hoặc thay cột cũ; không dùng answers để tính feature. |
+
+Version History bổ sung: triển khai SPEC-009, smoke 105/29 qua; full và đánh giá
+metric còn chờ thực thi. Tài liệu Google Doc chưa được cập nhật ở bước này.
+
 Bản sửa 2026-12-04: xem SPEC-004 và `docs/SPEC004-rebuild-guide.md`.
 Người dùng duyệt sửa các lỗi đã xác nhận; giữ processed_v2, tạo processed_v3.
 

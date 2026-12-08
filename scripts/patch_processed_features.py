@@ -35,12 +35,15 @@ def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config",default="configs/base.yaml")
     parser.add_argument("--source-root",type=Path,default=Path("data/processed_v2"))
+    parser.add_argument("--base-root",type=Path,default=None,
+                        help="processed root containing base checkpoints/audit; defaults to source-root")
     parser.add_argument("--output-root",type=Path,default=Path("data/processed_v3_patch"))
     parser.add_argument("--email-interim",type=Path,default=Path("data/interim_v3"))
     parser.add_argument("--buckets",type=int,nargs="+",help="diagnostic subset; global baselines still use ALL users")
     parser.add_argument("--resume",action="store_true")
     args=parser.parse_args(argv); cfg=load_config(ROOT/args.config)
-    source=(ROOT/args.source_root).resolve(); output=(ROOT/args.output_root).resolve(); email=(ROOT/args.email_interim).resolve()
+    source=(ROOT/args.source_root).resolve(); base_root=(ROOT/(args.base_root or args.source_root)).resolve()
+    output=(ROOT/args.output_root).resolve(); email=(ROOT/args.email_interim).resolve()
     if source==output or source in output.parents or output in source.parents:
         raise ValueError("Patch output must be separate from source")
     if output==cfg.paths.processed_v2.resolve(): raise ValueError("Cannot overwrite processed_v2")
@@ -55,14 +58,14 @@ def main(argv=None):
     buckets=sorted(set(args.buckets)) if args.buckets is not None else list(range(cfg.data.user_buckets))
     if not buckets or min(buckets)<0 or max(buckets)>=cfg.data.user_buckets: raise ValueError("Invalid buckets")
     with ProcessLock(output/"patch.lock"):
-        return run(cfg,source,output,email,buckets,args.resume)
+        return run(cfg,source,base_root,output,email,buckets,args.resume)
 
 
-def run(cfg,source,output,email,buckets,resume):
+def run(cfg,source,base_root,output,email,buckets,resume):
     started=time.monotonic(); code_root=ROOT/"src/itd"
     all_features=sorted((source/"user_day_features").glob("bucket-*.parquet"))
-    base_files=sorted((source/".user_checkpoints").glob("bucket-*/base/*.parquet"))
-    audit_path=source/"manifests/baseline_levels.parquet"
+    base_files=sorted((base_root/".user_checkpoints").glob("bucket-*/base/*.parquet"))
+    audit_path=base_root/"manifests/baseline_levels.parquet"
     if not all_features or not base_files: raise RuntimeError("Old Behaviour and base checkpoints are required")
     code=[Path(__file__),code_root/"features/patch_features.py",code_root/"features/count_features_v2.py",code_root/"features/tier_baselines.py"]
     ldap_files=sorted((cfg.paths.raw/"LDAP").glob("*.csv"))
@@ -128,7 +131,16 @@ def run(cfg,source,output,email,buckets,resume):
     print("[patch] deriving masks; recalculating only affected session deviations",flush=True)
     result=patch_behaviour(values,base,time_values,attachments,audit,cfg.representation_v2)
     untouched=[c for c in values.columns if c.startswith("f") and c not in PATCH_VALUE_COLUMNS]
-    pd.testing.assert_frame_equal(values[untouched],result[untouched],check_exact=True)
+    # SPEC-008 permits stale payloads to be cleared only where the new mask is
+    # false; observed cells outside the patch whitelist must remain exact.
+    for col in untouched:
+        idx=int(col[1:])
+        mask=result[f"m{idx:03d}"].astype(bool).to_numpy()
+        pd.testing.assert_series_equal(
+            values.loc[mask,col].reset_index(drop=True),
+            result.loc[mask,col].reset_index(drop=True),
+            check_exact=True, check_names=False,
+        )
     timings["behaviour_patch_seconds"]=round(time.monotonic()-phase,2)
     selected_rows=0; sequence_rows=0
     for bucket in buckets:

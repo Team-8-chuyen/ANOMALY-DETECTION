@@ -131,6 +131,10 @@ def patch_behaviour(values: pd.DataFrame, base: pd.DataFrame, time_values: pd.Da
     for col in values.columns:
         if col.startswith("f") and col not in PATCH_VALUE_COLUMNS:
             result[col]=values[col].to_numpy()
+    # SPEC-008: invalid measurements must not retain stale numeric payloads.
+    for i in range(1, len(FEATURE_NAMES_V2) + 1):
+        value_col=f"f{i:03d}"; mask_col=f"m{i:03d}"
+        result.loc[~result[mask_col].astype(bool), value_col]=0.0
     return result[values.columns]
 
 
